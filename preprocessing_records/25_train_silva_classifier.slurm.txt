@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=dog_silva_nb
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=32
+#SBATCH --output=logs/silva_classifier_%j.out
+#SBATCH --error=logs/silva_classifier_%j.err
+
+# Training uses local SILVA reference files.
+set -euo pipefail
+
+PROJECT="${PROJECT:-/path/to/project}"
+QIIME_ENV="${PROJECT}/conda_envs/qiime2-2026.10"
+REF_DIR="${PROJECT}/reference/silva_138_2"
+STATUS_DIR="${PROJECT}/work/taxonomy_status"
+THREADS="${SLURM_CPUS_PER_TASK:-32}"
+DNA="${REF_DIR}/silva-138.2-ssu-nr99-dna.qza"
+TAX="${REF_DIR}/silva-138.2-ssu-nr99-taxonomy.qza"
+DEDUP_DNA="${REF_DIR}/silva-138.2-ssu-nr99-dna-derep-super.qza"
+DEDUP_TAX="${REF_DIR}/silva-138.2-ssu-nr99-taxonomy-derep-super.qza"
+RUN_DIR="${PROJECT}/work/silva_classifier_run_${SLURM_JOB_ID:-manual}"
+
+cd "${PROJECT}"
+mkdir -p "${REF_DIR}" "${STATUS_DIR}" "${RUN_DIR}" logs
+CONDA_BASE="$(conda info --base)"
+source "${CONDA_BASE}/etc/profile.d/conda.sh"
+conda activate "${QIIME_ENV}"
+export R_HOME="$(R RHOME)"
+
+valid() {
+  [[ -s "$1" ]] && qiime tools validate "$1" --level max >/dev/null 2>&1
+}
+
+valid "${DNA}" || { echo "Missing/invalid DNA reference: ${DNA}" >&2; exit 2; }
+valid "${TAX}" || { echo "Missing/invalid taxonomy reference: ${TAX}" >&2; exit 3; }
+
+if ! valid "${DEDUP_DNA}" || ! valid "${DEDUP_TAX}"; then
+  qiime rescript dereplicate \
+    --i-sequences "${DNA}" \
+    --i-taxa "${TAX}" \
+    --p-mode super \
+    --p-perc-identity 1.0 \
+    --p-threads "${THREADS}" \
+    --p-rank-handles disable \
+    --o-dereplicated-sequences "${RUN_DIR}/derep-sequences.qza" \
+    --o-dereplicated-taxa "${RUN_DIR}/derep-taxonomy.qza"
+  qiime tools validate "${RUN_DIR}/derep-sequences.qza" --level max
+  qiime tools validate "${RUN_DIR}/derep-taxonomy.qza" --level max
+  mv "${RUN_DIR}/derep-sequences.qza" "${DEDUP_DNA}"
+  mv "${RUN_DIR}/derep-taxonomy.qza" "${DEDUP_TAX}"
+fi
+
+# Train region-specific classifiers. The two 341F/785R cohorts share one model.
+# All primer strings are written 5' -> 3', as required by QIIME 2 extract-reads.
+REGION_NAMES=(
+  "own-338f806r"
+  "v3v4-341f785r"
+  "v4v5-515f926r"
+  "v3v4-341f805r"
+)
+F_PRIMERS=(
+  "ACTCCTACGGGAGGCAGCAG"
+  "CCTACGGGNGGCWGCAG"
+  "GTGYCAGCMGCCGCGGTAA"
+  "CCTACGGGNGGCWGCAG"
+)
+R_PRIMERS=(
+  "GGACTACHVGGGTWTCTAAT"
+  "GACTACHVGGGTATCTAATCC"
+  "CCGYCAATTYMTTTRAGTTT"
+  "GACTACNVGGGTATCTAATCC"
+)
+
+CLASSIFIERS=()
+for i in "${!REGION_NAMES[@]}"; do
+  region="${REGION_NAMES[$i]}"
+  extracted="${REF_DIR}/silva-138.2-${region}-reads.qza"
+  extraction_stats="${REF_DIR}/silva-138.2-${region}-extraction-stats.qza"
+  classifier="${REF_DIR}/silva-138.2-${region}-nb-qiime2026.10.qza"
+  CLASSIFIERS+=("${classifier}")
+
+  if ! valid "${extracted}" || ! valid "${extraction_stats}"; then
+    qiime feature-classifier extract-reads \
+      --i-sequences "${DEDUP_DNA}" \
+      --p-f-primer "${F_PRIMERS[$i]}" \
+      --p-r-primer "${R_PRIMERS[$i]}" \
+      --p-identity 0.7 \
+      --p-min-length 250 \
+      --p-max-length 550 \
+      --p-n-jobs "${THREADS}" \
+      --p-read-orientation both \
+      --o-reads "${RUN_DIR}/${region}-reads.qza" \
+      --o-read-extraction-stats "${RUN_DIR}/${region}-extraction-stats.qza"
+    qiime tools validate "${RUN_DIR}/${region}-reads.qza" --level max
+    qiime tools validate "${RUN_DIR}/${region}-extraction-stats.qza" --level max
+    mv "${RUN_DIR}/${region}-reads.qza" "${extracted}"
+    mv "${RUN_DIR}/${region}-extraction-stats.qza" "${extraction_stats}"
+  fi
+
+  if ! valid "${classifier}"; then
+    qiime feature-classifier fit-classifier-naive-bayes \
+      --i-reference-reads "${extracted}" \
+      --i-reference-taxonomy "${DEDUP_TAX}" \
+      --o-classifier "${RUN_DIR}/${region}-classifier.qza"
+    qiime tools validate "${RUN_DIR}/${region}-classifier.qza" --level max
+    mv "${RUN_DIR}/${region}-classifier.qza" "${classifier}"
+  fi
+  qiime tools validate "${classifier}" --level max
+done
+
+sha256sum "${DEDUP_DNA}" "${DEDUP_TAX}" \
+  "${REF_DIR}"/silva-138.2-*-reads.qza \
+  "${REF_DIR}"/silva-138.2-*-extraction-stats.qza \
+  "${CLASSIFIERS[@]}" > "${REF_DIR}/trained_artifacts.sha256"
+{
+  echo "trained=$(date --iso-8601=seconds)"
+  qiime --version
+  python - <<'PY'
+import sklearn
+print(f"scikit-learn={sklearn.__version__}")
+PY
+  printf 'region\tforward_primer_5to3\treverse_primer_5to3\tclassifier\n'
+  for i in "${!REGION_NAMES[@]}"; do
+    printf '%s\t%s\t%s\t%s\n' \
+      "${REGION_NAMES[$i]}" "${F_PRIMERS[$i]}" "${R_PRIMERS[$i]}" "${CLASSIFIERS[$i]}"
+    qiime tools peek "${CLASSIFIERS[$i]}"
+  done
+} > "${REF_DIR}/classifier_provenance.txt"
+printf 'SUCCESS\t4_REGION_SPECIFIC_CLASSIFIERS\t%s\n' "$(date --iso-8601=seconds)" \
+  > "${STATUS_DIR}/silva_classifier.ok"
+rmdir "${RUN_DIR}" 2>/dev/null || true
+echo "Four current-environment, region-specific SILVA 138.2 classifiers completed."
+

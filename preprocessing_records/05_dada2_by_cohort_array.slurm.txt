@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=dog_dada2
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=16
+#SBATCH --array=1-5%5
+#SBATCH --output=logs/dada2_%A_%a.out
+#SBATCH --error=logs/dada2_%A_%a.err
+
+set -eo pipefail
+
+PROJECT="${PROJECT:-/path/to/project}"
+QIIME_ENV="${PROJECT}/conda_envs/qiime2-2026.10"
+TASK_ID="${SLURM_ARRAY_TASK_ID:?Submit this script as a Slurm array}"
+
+CONDA_BASE="$(conda info --base)"
+source "${CONDA_BASE}/etc/profile.d/conda.sh"
+conda activate "${QIIME_ENV}"
+export R_HOME="$(R RHOME)"
+QIIME="$(command -v qiime)"
+THREADS="${SLURM_CPUS_PER_TASK:-16}"
+set -u
+
+case "${TASK_ID}" in
+  1)
+    STUDY="OWN_POLICE_DOGS"
+    INPUT="${PROJECT}/processed/qiime_qc/${STUDY}/demux.qza"
+    TRUNC_F=270
+    TRUNC_R=250
+    ;;
+  2)
+    STUDY="PRJNA591560"
+    INPUT="${PROJECT}/processed/qiime_qc/${STUDY}/trimmed.qza"
+    TRUNC_F=230
+    TRUNC_R=228
+    ;;
+  3)
+    STUDY="PRJNA1020865"
+    INPUT="${PROJECT}/processed/qiime_qc/${STUDY}/trimmed.qza"
+    TRUNC_F=280
+    TRUNC_R=275
+    ;;
+  4)
+    STUDY="PRJNA1297675"
+    INPUT="${PROJECT}/processed/qiime_qc/${STUDY}/trimmed.qza"
+    TRUNC_F=232
+    TRUNC_R=228
+    ;;
+  5)
+    STUDY="PRJNA1252412"
+    INPUT="${PROJECT}/processed/qiime_qc/${STUDY}/trimmed.qza"
+    TRUNC_F=280
+    TRUNC_R=275
+    ;;
+  *)
+    echo "Invalid task ID: ${TASK_ID}" >&2
+    exit 2
+    ;;
+esac
+
+OUT="${PROJECT}/processed/dada2/${STUDY}"
+STATUS_DIR="${PROJECT}/work/dada2_status"
+RUN_DIR="${PROJECT}/work/dada2_runs/${STUDY}_${SLURM_ARRAY_JOB_ID:-manual}_${TASK_ID}"
+BACKUP_DIR="${PROJECT}/work/dada2_partial_backup/${STUDY}_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "${OUT}" "${STATUS_DIR}" "${RUN_DIR}"
+
+[[ -x "${QIIME}" ]] || { echo "QIIME executable not found" >&2; exit 3; }
+[[ -s "${INPUT}" ]] || { echo "Input artifact not found: ${INPUT}" >&2; exit 4; }
+"${QIIME}" tools validate "${INPUT}" --level max
+
+TABLE="${OUT}/table.qza"
+REP_SEQS="${OUT}/representative-sequences.qza"
+STATS="${OUT}/denoising-stats.qza"
+TRANSITIONS="${OUT}/base-transition-stats.qza"
+
+is_valid() {
+  [[ -s "$1" ]] && "${QIIME}" tools validate "$1" --level max >/dev/null 2>&1
+}
+
+stash_existing() {
+  local file
+  mkdir -p "${BACKUP_DIR}"
+  for file in "$@"; do
+    if [[ -e "${file}" ]]; then
+      mv "${file}" "${BACKUP_DIR}/"
+    fi
+  done
+}
+
+COMPLETE=1
+for artifact in "${TABLE}" "${REP_SEQS}" "${STATS}" "${TRANSITIONS}"; do
+  if [[ ! -s "${artifact}" ]] || ! "${QIIME}" tools validate "${artifact}" --level max >/dev/null 2>&1; then
+    COMPLETE=0
+  fi
+done
+
+if [[ "${COMPLETE}" -eq 0 ]]; then
+  shopt -s nullglob
+  partial=("${OUT}"/*.qza "${OUT}"/*.qzv)
+  if (( ${#partial[@]} > 0 )); then
+    mkdir -p "${BACKUP_DIR}"
+    mv "${partial[@]}" "${BACKUP_DIR}/"
+    echo "Moved prior partial outputs to ${BACKUP_DIR}"
+  fi
+  shopt -u nullglob
+
+  "${QIIME}" dada2 denoise-paired \
+    --i-demultiplexed-seqs "${INPUT}" \
+    --p-trunc-len-f "${TRUNC_F}" \
+    --p-trunc-len-r "${TRUNC_R}" \
+    --p-trim-left-f 0 \
+    --p-trim-left-r 0 \
+    --p-max-ee-f 2 \
+    --p-max-ee-r 2 \
+    --p-trunc-q 2 \
+    --p-min-overlap 12 \
+    --p-pooling-method independent \
+    --p-chimera-method consensus \
+    --p-n-threads "${THREADS}" \
+    --o-table "${RUN_DIR}/table.qza" \
+    --o-representative-sequences "${RUN_DIR}/representative-sequences.qza" \
+    --o-denoising-stats "${RUN_DIR}/denoising-stats.qza" \
+    --o-base-transition-stats "${RUN_DIR}/base-transition-stats.qza"
+
+  for artifact in "${RUN_DIR}"/*.qza; do
+    "${QIIME}" tools validate "${artifact}" --level max
+  done
+  mv "${RUN_DIR}"/*.qza "${OUT}/"
+fi
+
+if ! is_valid "${OUT}/denoising-stats.qzv"; then
+  stash_existing "${OUT}/denoising-stats.qzv"
+  "${QIIME}" metadata tabulate \
+    --m-input-file "${STATS}" \
+    --o-visualization "${OUT}/denoising-stats.qzv"
+fi
+
+if ! is_valid "${OUT}/table-summary.qzv" || \
+   ! is_valid "${OUT}/feature-frequencies.qza" || \
+   ! is_valid "${OUT}/sample-frequencies.qza"; then
+  stash_existing \
+    "${OUT}/table-summary.qzv" \
+    "${OUT}/feature-frequencies.qza" \
+    "${OUT}/sample-frequencies.qza"
+  "${QIIME}" feature-table summarize \
+    --i-table "${TABLE}" \
+    --o-feature-frequencies "${OUT}/feature-frequencies.qza" \
+    --o-sample-frequencies "${OUT}/sample-frequencies.qza" \
+    --o-summary "${OUT}/table-summary.qzv"
+fi
+
+if ! is_valid "${OUT}/representative-sequences.qzv"; then
+  stash_existing "${OUT}/representative-sequences.qzv"
+  "${QIIME}" feature-table tabulate-seqs \
+    --i-data "${REP_SEQS}" \
+    --o-visualization "${OUT}/representative-sequences.qzv"
+fi
+
+if ! is_valid "${OUT}/base-transition-stats.qzv"; then
+  stash_existing "${OUT}/base-transition-stats.qzv"
+  # QIIME 2 2026.10 may return "Error matrix is NULL" for this optional
+  # diagnostic on some paired-end runs. The validated .qza remains available,
+  # so a plotting-only failure must not invalidate successful denoising.
+  if "${QIIME}" dada2 plot-base-transitions \
+      --i-base-transition-stats "${TRANSITIONS}" \
+      --o-visualization "${OUT}/base-transition-stats.qzv"; then
+    rm -f "${OUT}/base-transition-plot.warning.txt"
+  else
+    stash_existing "${OUT}/base-transition-stats.qzv"
+    printf '%s\n' \
+      'Optional plot-base-transitions failed; base-transition-stats.qza is valid and retained.' \
+      'This does not affect table.qza, representative sequences, or denoising statistics.' \
+      > "${OUT}/base-transition-plot.warning.txt"
+    echo "WARNING: optional base-transition plot failed for ${STUDY}; continuing." >&2
+  fi
+fi
+
+for artifact in "${OUT}"/*.qza "${OUT}"/*.qzv; do
+  "${QIIME}" tools validate "${artifact}" --level max
+done
+
+printf 'SUCCESS\t%s\t%s\t%s\t%s\n' \
+  "${STUDY}" "${TRUNC_F}" "${TRUNC_R}" "${INPUT}" \
+  > "${STATUS_DIR}/${STUDY}.ok"
+
+echo "Completed DADA2 for ${STUDY}: trunc-f=${TRUNC_F}, trunc-r=${TRUNC_R}"
+

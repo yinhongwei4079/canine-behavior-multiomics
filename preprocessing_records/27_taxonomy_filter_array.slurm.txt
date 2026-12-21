@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+#SBATCH --job-name=dog_taxonomy
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=16
+#SBATCH --array=1-5%5
+#SBATCH --output=logs/taxonomy_%A_%a.out
+#SBATCH --error=logs/taxonomy_%A_%a.err
+
+set -euo pipefail
+
+PROJECT="${PROJECT:-/path/to/project}"
+QIIME_ENV="${PROJECT}/conda_envs/qiime2-2026.10"
+THREADS="${SLURM_CPUS_PER_TASK:-16}"
+TASK_ID="${SLURM_ARRAY_TASK_ID:?Submit as a Slurm array}"
+
+case "${TASK_ID}" in
+  1) STUDY="OWN_POLICE_DOGS"; INPUT_DIR="${PROJECT}/processed/dada2/OWN_POLICE_DOGS"; REGION="own-338f806r" ;;
+  2) STUDY="PRJNA591560"; INPUT_DIR="${PROJECT}/processed/dada2_fullq/PRJNA591560"; REGION="v3v4-341f785r" ;;
+  3) STUDY="PRJNA1020865"; INPUT_DIR="${PROJECT}/processed/dada2_fullq/PRJNA1020865"; REGION="v4v5-515f926r" ;;
+  4) STUDY="PRJNA1297675"; INPUT_DIR="${PROJECT}/processed/dada2_fullq/PRJNA1297675"; REGION="v3v4-341f805r" ;;
+  5) STUDY="PRJNA1252412"; INPUT_DIR="${PROJECT}/processed/dada2_fullq/PRJNA1252412"; REGION="v3v4-341f785r" ;;
+  *) echo "Invalid task id: ${TASK_ID}" >&2; exit 2 ;;
+esac
+
+CLASSIFIER="${PROJECT}/reference/silva_138_2/silva-138.2-${REGION}-nb-qiime2026.10.qza"
+
+TABLE="${INPUT_DIR}/table.qza"
+REP_SEQS="${INPUT_DIR}/representative-sequences.qza"
+OUT="${PROJECT}/processed/taxonomy_silva1382/${STUDY}"
+STATUS_DIR="${PROJECT}/work/taxonomy_status"
+RUN_DIR="${PROJECT}/work/taxonomy_runs/${STUDY}_${SLURM_ARRAY_JOB_ID:-manual}_${TASK_ID}"
+BACKUP_DIR="${PROJECT}/work/taxonomy_partial_backup/${STUDY}_$(date +%Y%m%d_%H%M%S)"
+
+cd "${PROJECT}"
+mkdir -p "${OUT}" "${STATUS_DIR}" "${RUN_DIR}" logs
+CONDA_BASE="$(conda info --base)"
+source "${CONDA_BASE}/etc/profile.d/conda.sh"
+conda activate "${QIIME_ENV}"
+export R_HOME="$(R RHOME)"
+
+valid() {
+  [[ -s "$1" ]] && qiime tools validate "$1" --level max >/dev/null 2>&1
+}
+
+valid "${CLASSIFIER}" || { echo "Missing/invalid classifier: ${CLASSIFIER}" >&2; exit 3; }
+valid "${TABLE}" || { echo "Missing/invalid table: ${TABLE}" >&2; exit 4; }
+valid "${REP_SEQS}" || { echo "Missing/invalid representative sequences: ${REP_SEQS}" >&2; exit 5; }
+
+if [[ -s "${STATUS_DIR}/${STUDY}.taxonomy.ok" ]] && \
+   valid "${OUT}/taxonomy.qza" && valid "${OUT}/table-primary-analysis.qza"; then
+  echo "Already completed: ${STUDY}"
+  exit 0
+fi
+
+qiime feature-classifier classify-sklearn \
+  --i-classifier "${CLASSIFIER}" \
+  --i-reads "${REP_SEQS}" \
+  --p-n-jobs "${THREADS}" \
+  --p-reads-per-batch auto \
+  --p-confidence 0.7 \
+  --p-read-orientation auto \
+  --o-classification "${RUN_DIR}/taxonomy.qza"
+
+qiime metadata tabulate \
+  --m-input-file "${RUN_DIR}/taxonomy.qza" \
+  --o-visualization "${RUN_DIR}/taxonomy.qzv"
+
+# Keep bacterial and archaeal ASVs, while removing organelles and unassigned/eukaryotic features.
+qiime taxa filter-table \
+  --i-table "${TABLE}" \
+  --i-taxonomy "${RUN_DIR}/taxonomy.qza" \
+  --p-include 'd__Bacteria' \
+  --p-include 'd__Archaea' \
+  --p-exclude 'Mitochondria' \
+  --p-exclude 'Chloroplast' \
+  --o-filtered-table "${RUN_DIR}/table-target-microbes.qza"
+
+qiime taxa filter-seqs \
+  --i-sequences "${REP_SEQS}" \
+  --i-taxonomy "${RUN_DIR}/taxonomy.qza" \
+  --p-include 'd__Bacteria' \
+  --p-include 'd__Archaea' \
+  --p-exclude 'Mitochondria' \
+  --p-exclude 'Chloroplast' \
+  --o-filtered-sequences "${RUN_DIR}/representative-sequences-target-microbes.qza"
+
+# Only SRR10525471 is excluded from the primary analysis. Its unfiltered artifact remains available.
+if [[ "${STUDY}" == "PRJNA591560" ]]; then
+  qiime feature-table filter-samples \
+    --i-table "${RUN_DIR}/table-target-microbes.qza" \
+    --p-ids SRR10525471 \
+    --p-exclude-ids \
+    --o-filtered-table "${RUN_DIR}/table-primary-analysis.qza"
+else
+  qiime feature-table filter-samples \
+    --i-table "${RUN_DIR}/table-target-microbes.qza" \
+    --p-min-frequency 1 \
+    --o-filtered-table "${RUN_DIR}/table-primary-analysis.qza"
+fi
+
+qiime feature-table filter-seqs \
+  --i-data "${RUN_DIR}/representative-sequences-target-microbes.qza" \
+  --i-table "${RUN_DIR}/table-primary-analysis.qza" \
+  --o-filtered-data "${RUN_DIR}/representative-sequences-primary-analysis.qza"
+
+qiime feature-table summarize \
+  --i-table "${RUN_DIR}/table-primary-analysis.qza" \
+  --o-feature-frequencies "${RUN_DIR}/feature-frequencies-primary.qza" \
+  --o-sample-frequencies "${RUN_DIR}/sample-frequencies-primary.qza" \
+  --o-summary "${RUN_DIR}/table-primary-summary.qzv"
+
+qiime taxa barplot \
+  --i-table "${RUN_DIR}/table-primary-analysis.qza" \
+  --i-taxonomy "${RUN_DIR}/taxonomy.qza" \
+  --o-visualization "${RUN_DIR}/taxa-barplot-primary.qzv"
+
+for level in 2 3 4 5 6; do
+  qiime taxa collapse \
+    --i-table "${RUN_DIR}/table-primary-analysis.qza" \
+    --i-taxonomy "${RUN_DIR}/taxonomy.qza" \
+    --p-level "${level}" \
+    --o-collapsed-table "${RUN_DIR}/taxa-level-${level}.qza"
+done
+
+for artifact in "${RUN_DIR}"/*.qza "${RUN_DIR}"/*.qzv; do
+  qiime tools validate "${artifact}" --level max
+done
+
+shopt -s nullglob
+prior=("${OUT}"/*.qza "${OUT}"/*.qzv)
+if (( ${#prior[@]} > 0 )); then
+  mkdir -p "${BACKUP_DIR}"
+  mv "${prior[@]}" "${BACKUP_DIR}/"
+fi
+mv "${RUN_DIR}"/*.qza "${RUN_DIR}"/*.qzv "${OUT}/"
+shopt -u nullglob
+rmdir "${RUN_DIR}"
+
+printf 'SUCCESS\t%s\t%s\t%s\n' "${STUDY}" "${CLASSIFIER}" "$(date --iso-8601=seconds)" \
+  > "${STATUS_DIR}/${STUDY}.taxonomy.ok"
+echo "Completed SILVA 138.2 taxonomy and primary-analysis filtering for ${STUDY}."
+

@@ -1,0 +1,51 @@
+worksheet	description
+03_within_litter_full	Tests using 691,200 within-litter permutations
+10_AP0278_processing	Sensitivity of the AP0278 coefficient
+Annotation_checks	Formula and name checks for screened records
+CV_folds	Training and test sample sizes by litter
+CV_litters	Held-out RMSE by litter and algorithm
+CV_predictions	Held-out predictions for each dog
+CV_seeds	Sensitivity to random seed for tree models
+CV_summary	Prediction errors by algorithm and predictors
+External_influence	Influence of each dog on the change estimate
+External_key	Matching the two control visits by dog
+External_repeat	Changes and individual visits on the control food
+External_robustness	Sensitivity of change estimates
+External_screen	Label and profile flags for the external study
+QC_screen	Exclusion flags only for the 600 source rows
+Rank_Genus	Genus associations with ranked scores
+Rank_Profile	Profile associations with ranked scores
+S01_annotations	Vendor names and exact profile identifiers
+S02_dogs	Dog-level measurements and assay availability
+S03_litter	Number of dogs per score band and litter
+S04_score_dependence	Overlap of object, sound and total scores
+S05_main	Metabolic regression adjusted for age and sex
+S06_fixed_perm	Metabolic regression with litter and permutations
+S07_all20	Metabolic models in all 20 dogs
+S08_secondary	Object and sound scores analyzed separately
+S09_processing	Imputation and centering sensitivity
+S10_genus	Genus regression adjusted for age and sex
+S11_genus_fixed	Genus regression with litter and permutations
+S12_deletions	Coefficient sensitivity to dog or litter deletion
+S13_sets	Score associations for 45 metabolic sets
+S14_sets_fixed	Set analysis after litter adjustment
+S15_members	Metabolic set membership
+S16_coverage	Eligibility of annotated sets
+S17_dispersion	Multivariate dispersion by score band
+S18_influence	Omission of one dog or one litter
+S19_pairs_Strict	Partial rank correlations for 7597 pairs
+S21_public_pairs	Linkage of all dietary study visits
+S22_public_diets	Visit counts for each dog and food
+S23_control_dogs	Dog characteristics on the control food
+S24_control_omit	Dog omission after averaging control visits
+S25_agreement	Interrater agreement by test and sample
+S26_rating_counts	Counts by rater 1 and rater 2 scores
+S29_distances	Pairwise distances among German Shepherds
+Sulfur_behavior	Six exploratory tests of sulfur-related sets
+Sulfur_members	Membership of sulfur-related sets
+T1_design	Age, sex and sample size by score band
+T2_behavior	Metabolic associations after strict screening
+T3_global	Score effects on whole-profile distances
+T4_own_RV	Concordance under four preprocessing choices
+T5_pairs	Counts of genus and profile associations
+T6_external	Concordance within each food of the dietary study

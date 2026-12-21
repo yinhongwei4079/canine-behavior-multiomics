@@ -1,0 +1,6 @@
+getM<-function(n)as.matrix(read.delim(file.path("models","input",paste0(n,".tsv")),row.names=1,check.names=FALSE))
+C<-getM("own_CLR");Y<-getM("scaled_Strict");id<-rownames(C)
+stopifnot(identical(id,rownames(Y)),length(id)==19)
+ij<-which(lower.tri(as.matrix(dist(C))),arr.ind=TRUE)
+d<-data.frame(dog1=id[ij[,1]],dog2=id[ij[,2]],genus=c(dist(C)),met=c(dist(Y)))
+write.table(d,"result/core/tables/S29_distances.tsv",sep="\t",row.names=FALSE,quote=FALSE)
