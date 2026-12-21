@@ -1,0 +1,23 @@
+# Source data and generated output
+/core/input/
+/core/cache/
+/core/external/*.xlsx
+/models/input/
+/result/
+/ratings.csv
+*.fastq*
+*.fq.gz
+*.qza
+*.qzv
+*.biom
+*.xlsx
+*.docx
+*.pdf
+*.RData
+*.Rhistory
+.Rproj.user/
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
