@@ -14,6 +14,9 @@ if Path('ratings.csv').exists():
  subprocess.run([r,'--vanilla','agreement.R','ratings.csv',str(p/'S02_dogs.tsv'),str(p)],check=True)
 elif any(p.glob('S2[56]_*.tsv')):
  raise RuntimeError('Stale agreement outputs. Start with a clean results directory.')
+subprocess.run([r,'--vanilla','ecology.R','../result/ecology'],cwd='core',check=True)
+for f in Path('result/ecology/tables').glob('Ecology_*.tsv'):
+ shutil.copyfile(f,p/f.name)
 subprocess.run([r,'--vanilla','workbook.R'],check=True)
 subprocess.run([r,'--vanilla','figures.R','result','result/tables'],check=True)
 

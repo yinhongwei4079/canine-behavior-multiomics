@@ -24,15 +24,22 @@ make("Fig1",function(){
  start()
  d<-subset(getd("S02_dogs"),paired)
  l<-getd("S03_litter")
+ stopifnot(nrow(d)==19,all(d$total_score==d$object_score+d$sound_score))
  cl<-ifelse(d$total_score<6,blue,orange)
- x<-d$age
- y<-d$total_score+ave(d$age,d$age,d$total_score,FUN=function(x)(seq_along(x)-mean(seq_along(x)))*.38)
- plot(x,d$total_score,xlim=c(154,198),ylim=c(2.2,10.7),type="n",ylab="Total score",xlab="Age (days)",yaxt='n')
- axis(2,c(3:5,8:10));abline(h=c(3:5,8:10),col=light)
- points(x,y,pch=ifelse(d$sex_cn=="\u6bcd",21,24),bg=cl,col=cl,cex=1.07)
- legend(158,7.35,c("Female","Male"),pch=c(21,24),col=navy,pt.bg=navy,horiz=TRUE,bty="n",cex=.89)
- top("A   Age and response score")
- x<-barplot(t(as.matrix(l[,2:3])),names.arg=l$litter,col=c(blue,orange),border=NA,ylim=c(0,7.4),ylab="Number of dogs",xlab="Litter ID",yaxs='i')
+ ages<-sort(unique(d$age))
+ x<-match(d$age,ages)
+ dx<-ave(x,x,d$total_score,FUN=function(v)(seq_along(v)-(length(v)+1)/2)*.39)
+ y<-d$total_score
+ par(mar=c(3.6,3.5,2.5,.5))
+ plot(x,y,xlim=c(.25,length(ages)+.75),ylim=c(2.35,10.65),type="n",ylab="Total score",xlab="Age group (days)",xaxt="n",yaxt="n")
+ axis(1,seq_along(ages),labels=ages,cex.axis=.82)
+ axis(2,c(3:5,8,8.5,9,10),labels=c("3","4","5","8","8.5","9","10"),cex.axis=.8)
+ abline(h=c(3:5,8,8.5,9,10),col=light)
+ points(x+dx,y,pch=ifelse(d$sex_cn=="\u6bcd",21,24),bg=cl,col=cl,cex=1.02)
+ legend("center",c("Female","Male"),pch=c(21,24),col=navy,pt.bg=navy,horiz=TRUE,bty="n",cex=.88)
+ top("A   Scores by age")
+ par(mar=c(3.6,3.5,2.5,1))
+ barplot(t(as.matrix(l[,2:3])),names.arg=l$litter,col=c(blue,orange),border=NA,ylim=c(0,7.4),ylab="Number of dogs",xlab="Litter ID",yaxs='i')
  legend("topright",c("Lower (3-5)","Higher (8-10)"),fill=c(blue,orange),border=NA,bty='n',cex=.88)
  top("B   Score bands within litters")
 })
@@ -64,7 +71,7 @@ make("Fig3",function(){
  points(b$RV,i,pch=19,col=teal,cex=1.18)
  top("B   Repeated control diet")
 },4.45)
-make("Fig5",function(){
+make("FigS3",function(){
  start()
  x<-getd("Rank_Profile");y<-getd("Rank_Genus")
  plot(1,type='n',xlim=c(-.96,.96),ylim=c(-.08,4.2),xlab="Adjusted rank correlation",ylab=expression(-log[10](italic(P))))
@@ -111,7 +118,7 @@ make("FigS2",function(){
  segments(d$lo,i,d$hi,i,col=muted,lwd=1.6);points(d$beta,i,pch=19,col=c(blue,orange),cex=1.2)
  top("B   AP0278 sensitivity")
 })
-make("Fig4",function(){
+make("Fig5",function(){
  start()
  d<-getd("S19_pairs_Strict")
  k<-d$q<.05
@@ -128,3 +135,24 @@ make("Fig4",function(){
  legend("bottomright",c("Age and sex","Plus litter"),lty=1:2,col=c(blue,orange),bty="n",lwd=2,cex=.86)
  top("B   All 7,597 pairs")
 })
+make("Fig4",function(){
+ start(2,1)
+ r<-getd("Ecology_concordance");c1<-getd("Ecology_class");c2<-getd("Ecology_restricted")
+ panel<-function(z,labs,lim,xlab,title){
+ par(mar=c(3.1,13.4,2.35,5.5))
+ y<-rev(seq_len(nrow(z)))
+ plot(1,type="n",ylim=c(.4,length(y)+.75),xlim=lim,yaxt='n',ylab='',xlab=xlab,bty="n")
+ abline(v=axTicks(1),col=light)
+ axis(2,y,labs,tick=FALSE,cex.axis=.90)
+ segments(z$null025,y,z$null975,y,col=muted,lwd=3)
+ points(z$mean_null,y,pch=3,cex=.8,col=navy)
+ points(z$estimate,y,pch=19,col=teal,cex=1.12)
+ text(lim[2],y,sprintf("%.3f",z$estimate),pos=4,xpd=NA,cex=.92,col=teal)
+ mtext(title,3,.86,adj=0,font=2,cex=.93)
+ }
+ fields<-c("mean_null","null025","null975","estimate")
+ panel(rbind(r[1:2,fields],c1[,fields]),c("All features (107)","Also adjusted for score","Alcohols and amines (6)","Amino acid related (22)","Cofactors and vitamins (8)","Heterocyclic (7)","Nucleotide related (21)","Organic acid related (24)"),c(-.2,.8),"Cross-litter similarity","A   Puppies from different litters")
+ abline(h=6.5,lty=3,col=muted)
+ panel(rbind(r[3:4,fields],c2[,fields]),c("15 dogs, 13 periods","18 dogs, 7 periods","15 dogs, restricted","18 dogs, restricted"),c(-.05,.45),"Profile concordance","B   After removing dog and period means")
+ abline(h=2.5,lty=3,col=muted)
+},6.35)

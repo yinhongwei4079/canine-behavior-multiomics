@@ -49,3 +49,9 @@ T3_global	Score effects on whole-profile distances
 T4_own_RV	Concordance under four preprocessing choices
 T5_pairs	Counts of genus and profile associations
 T6_external	Concordance within each food of the dietary study
+Ecology_concordance	Four overall concordance tests
+Ecology_class	Six broad chemical classes and omission estimates
+Ecology_restricted	Cross-dog cross-period sensitivity tests
+Ecology_omit	Omit one period in turn
+Ecology_terms	Marginal and partial fractions of variation
+Ecology_visits	Visit order and panel membership
